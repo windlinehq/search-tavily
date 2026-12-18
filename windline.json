@@ -1,0 +1,63 @@
+{
+  "name": "windline-search-tavily",
+  "shortname": "search-tavily",
+  "entry": "src/index.ts",
+  "provides": [
+    "tools@1",
+    "settings@1"
+  ],
+  "want": [
+    "secret@1"
+  ],
+  "permissions": [
+    "settings.providers.windline-search-tavily.read",
+    "settings.providers.windline-search-tavily.write"
+  ],
+  "config": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "pattern": "^https?://[^\\s]+$"
+      },
+      "apiKeyEnv": {
+        "type": "string",
+        "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+      },
+      "apiKeySecret": {
+        "type": "string",
+        "minLength": 1
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "basic",
+          "advanced",
+          "fast",
+          "ultra-fast"
+        ]
+      },
+      "numResults": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      },
+      "maxCharacters": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 50000
+      },
+      "timeoutMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 300000
+      },
+      "extendedTimeoutMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 300000
+      }
+    }
+  }
+}
