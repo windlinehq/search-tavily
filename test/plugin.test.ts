@@ -1,3 +1,4 @@
+import { vault } from "./vault";
 import { expect, test } from "bun:test";
 import { mkdtempDisposable, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -290,4 +291,41 @@ test("disabling crawling removes the tool and blocks direct calls before credent
     await runs.close();
     settings.dispose();
   }
+});
+
+test("managed keys verify before migration, stay pinned, rotate and clear", async () => {
+  await using tmp = await mkdtempDisposable(join(tmpdir(), "search-secret-"));
+  const ctx = context(tmp.path, "http://127.0.0.1:1");
+  const file = Bun.file(join(tmp.path, "settings.json"));
+  const initial = await openSettings(ctx);
+  await saveKey(initial, "local-fixture-token");
+  const bad = vault();
+  bad.failVerification();
+  Object.assign(ctx, { scopes: bad.scopes });
+  await expect(initial.migrateSecrets()).rejects.toThrow();
+  expect(await initial.key()).toBe("local-fixture-token");
+  expect(bad.values.size).toBe(0);
+  const store = vault();
+  Object.assign(ctx, { scopes: store.scopes });
+  expect(await initial.migrateSecrets()).toBe(1);
+  expect(await initial.migrateSecrets()).toBe(0);
+  initial.dispose();
+  expect(await file.text()).not.toContain("local-fixture-token");
+  const settings = await openSettings(ctx);
+  expect(await settings.key()).toBe("local-fixture-token");
+  await saveKey(settings, "new-fixture-token");
+  expect([...store.values.values()]).toEqual(["new-fixture-token"]);
+  expect(await file.text()).not.toContain("new-fixture-token");
+  store.providers.pop();
+  await expect(settings.key()).rejects.toThrow();
+  store.providers.push("vault");
+  const opened = await settings.scope.open(caller, proof);
+  if (!opened.ok) throw new Error(opened.code);
+  const { sessionId, revision } = opened.snapshot;
+  const result = await settings.scope.change(caller, {
+    ...proof, sessionId, revision, inputId: "apiKey", mode: "live", op: "clear",
+  });
+  expect(result.ok).toBeTrue();
+  expect(store.values.size).toBe(0);
+  settings.dispose();
 });

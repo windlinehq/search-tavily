@@ -10,6 +10,9 @@
     "secret@1"
   ],
   "permissions": [
+    "secret.plugin.windline-search-tavily.read",
+    "secret.plugin.windline-search-tavily.write",
+    "secret.plugin.windline-search-tavily.delete",
     "settings.providers.windline-search-tavily.read",
     "settings.providers.windline-search-tavily.write"
   ],

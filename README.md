@@ -11,7 +11,20 @@ bun ../core/bin/windline.ts plugin install --local "$PWD" --copy
 bun ../core/bin/windline.ts config validate
 ```
 
-Set `TAVILY_API_KEY` in the Windline service environment or enter a key in **Tavily Search** in Settings. A saved key takes priority and is stored as plaintext in the plugin's private `settings.json` with mode 0600. Clear it to use the configured fallback. For a Windline secret, set `apiKeySecret = "secret:ID:PROVIDER"` in the plugin section. This replaces environment lookup and requires access to that secret through `secret@1`.
+Set `TAVILY_API_KEY` in the Windline service environment or enter a key in **Tavily Search** in Settings. A saved key takes priority. Settings stores a secret reference when possible. The local fallback is plaintext in the plugin’s private `settings.json` with mode 0600. Clear it to use the configured fallback. For a Windline secret, set `apiKeySecret = "secret:ID:PROVIDER"` in the plugin section. This replaces environment lookup and requires access to that secret through `secret@1`.
+
+## Windline secret storage
+
+The plugin prefers `windline-localsecret`. Otherwise it uses the sole active `secret@1` provider. With no provider, new credentials use the existing local storage. A saved reference stays pinned to its provider. If access fails, restore the provider or its permissions and retry.
+
+Grant the Core user attached to `plugin:windline-search-tavily` the three permissions below. Set `user` to that user ID. If this principal has no user yet, create a dedicated one and attach it first.
+
+```sh
+windline permission grant "$user" secret.plugin.windline-search-tavily.read secret.plugin.windline-search-tavily.write secret.plugin.windline-search-tavily.delete
+windline plugin search-tavily migrate-secrets
+```
+
+Run the migration with the runtime stopped, then start it again. The command verifies each plugin-managed credential before removing its local value. It is safe to repeat. It leaves environment variables, explicit config and host logins alone.
 
 ## Tools
 

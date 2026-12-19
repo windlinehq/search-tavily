@@ -39,6 +39,14 @@ export default {
     const settings = await openSettings(context);
     state = { settings, tools: tools(context, settings) };
   },
+  async run({ args }) {
+    if (args.length !== 1 || args[0] !== "migrate-secrets" || !state) {
+      console.error("Usage: windline plugin search-tavily migrate-secrets");
+      return 2;
+    }
+    console.log("Migrated credentials:", await state.settings.migrateSecrets());
+    return 0;
+  },
   async unload() {
     const ready = state;
     state = undefined;
