@@ -26,7 +26,7 @@ test("Core loads the plugin and routes deferred calls to a local API", async () 
   await symlink(resolve(import.meta.dir, ".."), join(home, "plugins", name), "dir");
   await writeFile(
     join(home, "config.toml"),
-    `[${name}]\nbaseUrl = "${server.url.href}"\napiKeyEnv = "TEST_SEARCH_KEY"\n`,
+    `[${name}]\nbaseUrl = "${server.url.href}"\napiKeyEnv = "TEST_SEARCH_KEY"\nincludeDomains = ["example.test"]\ncrawlEnabled = true\ndefaultCrawlPages = 2\nmaxCrawlPages = 4\n`,
   );
   await writeFile(
     join(fixture, "windline.json"),
@@ -59,6 +59,7 @@ test("Core loads the plugin and routes deferred calls to a local API", async () 
       ).toBe(true);
       expect(await call("listTools", { tags: ["extract"] })).toEqual([specs[1]!]);
       expect(await call("getTool", extra.name)).toEqual(specs[2]);
+      expect(specs[2]?.inputSchema.properties).toMatchObject({ limit: { default: 2, maximum: 4 } });
       const result = (await call("invokeTool", {
         name: "web_search",
         callId: "search",

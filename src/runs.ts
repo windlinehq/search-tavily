@@ -28,8 +28,9 @@ export function tools(context: PluginContext, settings: Settings) {
     const invalid = (message: string) => failure("TOOL_INVALID_INPUT", message);
     if (!request || !request.callId || typeof request.callId !== "string") return invalid("Missing call ID.");
     const { name, callId, timeoutMs } = request;
+    const config = settings.current();
     const tool = catalog.get(name);
-    if (!tool) return failure("TOOL_NOT_FOUND", "Unknown tool.");
+    if (!tool || (name === extra.name && !config.crawlEnabled)) return failure("TOOL_NOT_FOUND", "Unknown tool.");
     let ownerUserId = request.ownerUserId;
     if (request.delegation !== undefined) {
       try {
@@ -48,13 +49,13 @@ export function tools(context: PluginContext, settings: Settings) {
     }
     if (
       !tool.validate(input) ||
+      (input.limit !== undefined && input.limit > config.maxCrawlPages) ||
       input.urls?.some((url) => !validUrl(url)) ||
       (typeof input.url === "string" && !validUrl(input.url)) ||
       (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647))
     )
       return invalid("Invalid arguments for " + name + ". Check the tool schema.");
     if (records.has(callId)) return invalid("Call ID already used.");
-    const config = settings.current();
     const limit = name === extra.name ? config.extendedTimeoutMs : config.timeoutMs;
     const now = new Date().toISOString();
     const record: ToolRunRecord = {
@@ -116,17 +117,32 @@ export function tools(context: PluginContext, settings: Settings) {
     }
   }
 
+  function describe(name: string) {
+    const tool = catalog.get(name);
+    if (!tool) return null;
+    const spec = structuredClone(tool.spec);
+    if (name === extra.name) {
+      const config = settings.current();
+      if (!config.crawlEnabled) return null;
+      const props = spec.inputSchema.properties as Record<string, Record<string, unknown>>;
+      props.limit.maximum = config.maxCrawlPages;
+      props.limit.default = config.defaultCrawlPages;
+    }
+    return spec;
+  }
+
   const scope: ToolsScopeProvider = {
     listTools: (_, filter) =>
-      [...catalog.values()]
-        .map((t) => structuredClone(t.spec))
+      [...catalog.keys()]
+        .map(describe)
+        .filter((spec) => spec !== null)
         .filter(
           (spec) =>
             (!filter?.prefix || spec.name.startsWith(filter.prefix)) &&
             (!filter?.names || filter.names.includes(spec.name)) &&
             (!filter?.tags || filter.tags.every((tag) => spec.tags?.includes(tag))),
         ),
-    getTool: (_, name) => structuredClone(catalog.get(name)?.spec ?? null),
+    getTool: (_, name) => describe(name),
     invokeTool: (call, request) => invoke(call.caller, request),
     cancelToolRun({ caller }, id) {
       const run = active.get(id);

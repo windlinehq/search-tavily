@@ -37,12 +37,21 @@ apiKeyEnv = "TAVILY_API_KEY"
 baseUrl = "https://api.tavily.com"
 mode = "basic"
 numResults = 8
+includeDomains = []
+excludeDomains = []
+crawlEnabled = true
+defaultCrawlPages = 5
+maxCrawlPages = 10
 maxCharacters = 2000
 timeoutMs = 30000
 extendedTimeoutMs = 120000
 ```
 
 Use a trusted API base URL because it receives the key. Settings can override the mode, result count, excerpt size and timeouts for future calls. The extended timeout applies to `web_crawl`. Character limits range from 100 to 50,000. Page text and synthesized answers default to four times the excerpt size, capped at 50,000.
+
+Save **Domains to include** and **Domains to exclude** to set defaults for `web_search`. Each list accepts up to 100 unique hostnames such as `docs.example.org`. If a call supplies either domain filter, its filters replace both defaults for that call. These settings do not restrict access to sites.
+
+Turn off **Enable web crawling** to hide `web_crawl` and reject new calls immediately. Calls already running continue. Set the default and maximum page counts from 1 to 10. Omitting `limit` uses the smaller of those two settings. Explicit counts above the configured maximum are rejected before contacting the API.
 
 ## Development
 

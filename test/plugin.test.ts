@@ -6,6 +6,7 @@ import type { PluginContext } from "@windline/sdk";
 import { openSettings } from "../src/settings";
 import { provider } from "../src/provider";
 import { tools } from "../src/runs";
+import { extra } from "../src/extra";
 import { kernel } from "./fixture";
 
 const caller = { caller: "plugin:agent" };
@@ -199,6 +200,92 @@ test("API errors and redirects never echo keys or forward credentials", async ()
       expect(JSON.stringify(result)).not.toContain("secret-api-key");
     }
     expect(requests).toEqual([kernel.searchPath, kernel.searchPath]);
+  } finally {
+    await runs.close();
+    settings.dispose();
+  }
+});
+
+test("domain defaults validate before save, persist and restore the startup list", async () => {
+  await using tmp = await mkdtempDisposable(join(tmpdir(), "search-"));
+  const ctx = context(tmp.path, "http://127.0.0.1:1");
+  Object.assign(ctx.config, { includeDomains: ["docs.example.org"] });
+  const settings = await openSettings(ctx);
+  const opened = await settings.scope.open(caller, proof);
+  if (!opened.ok) throw new Error(opened.code);
+  let { snapshot } = opened;
+  const edit = () => ({ ...proof, sessionId: snapshot.sessionId, revision: snapshot.revision });
+  for (const value of [["https://example.org"], ["a.test", "A.TEST"], ["news.example.org"]]) {
+    const result = await settings.scope.change(caller, {
+      ...edit(), mode: "configured", inputId: "includeDomains", op: "set", value,
+    });
+    if (!result.ok) throw new Error(result.code);
+    snapshot = result.snapshot;
+    expect(snapshot.issues.length).toBe(value[0] === "news.example.org" ? 0 : 1);
+  }
+  expect(settings.current().includeDomains).toEqual(["docs.example.org"]);
+  expect((await settings.scope.save(caller, edit())).ok).toBe(true);
+  settings.dispose();
+  const reopened = await openSettings(ctx);
+  expect(reopened.current().includeDomains).toEqual(["news.example.org"]);
+  const session = await reopened.scope.open(caller, proof);
+  if (!session.ok) throw new Error(session.code);
+  snapshot = session.snapshot;
+  const changed = await reopened.scope.change(caller, {
+    ...edit(), mode: "configured", inputId: "includeDomains", op: "clear",
+  });
+  if (!changed.ok) throw new Error(changed.code);
+  snapshot = changed.snapshot;
+  expect((await reopened.scope.save(caller, edit())).ok).toBe(true);
+  expect(reopened.current().includeDomains).toEqual(["docs.example.org"]);
+  reopened.dispose();
+});
+
+test("disabling crawling removes the tool and blocks direct calls before credential lookup", async () => {
+  await using tmp = await mkdtempDisposable(join(tmpdir(), "search-"));
+  const ctx = context(tmp.path, "http://127.0.0.1:1");
+  const events: unknown[] = [];
+  Object.assign(ctx, {
+    async emit(scope: string, event: string, data: unknown) {
+      if (scope === "tools@1" && event === "ToolsChanged") events.push(data);
+      return { cancelled: false, errors: [], cancels: [] };
+    },
+  });
+  const settings = await openSettings(ctx);
+  const runs = tools(ctx, settings);
+  let lookups = 0;
+  settings.key = async () => { lookups++; return "test"; };
+  try {
+    const opened = await settings.scope.open(caller, proof);
+    if (!opened.ok) throw new Error(opened.code);
+    let { snapshot } = opened;
+    const change = async (inputId: string, value: boolean | number | string) => {
+      const result = await settings.scope.change(caller, {
+        ...proof, sessionId: snapshot.sessionId, revision: snapshot.revision, mode: "live", inputId, op: "set", value,
+      });
+      if (!result.ok) throw new Error(result.code);
+      snapshot = result.snapshot;
+    };
+    await change("crawlEnabled", false);
+    expect((await runs.scope.listTools(caller)).map(t => t.name)).toEqual(["web_search", "web_fetch"]);
+    expect(await runs.scope.getTool(caller, extra.name)).toBeNull();
+    const request = { name: extra.name, callId: "disabled", input: { url: "https://a.test" } };
+    expect((await runs.scope.invokeTool(caller, request)).errorCode).toBe("TOOL_NOT_FOUND");
+    expect(lookups).toBe(0);
+    await change("crawlEnabled", true);
+    expect(await runs.scope.getTool(caller, extra.name)).toMatchObject({ name: extra.name });
+    expect(events).toEqual([
+      { provider: name, reason: "removed", added: [], removed: [extra.name] },
+      { provider: name, reason: "added", added: [extra.name], removed: [] },
+    ]);
+    await change("maxCrawlPages", 2);
+    const spec = () => runs.scope.getTool(caller, extra.name);
+    expect(await spec()).toMatchObject({ inputSchema: { properties: { limit: { default: 2, maximum: 2 } } } });
+    await change("defaultCrawlPages", 1);
+    expect(await spec()).toMatchObject({ inputSchema: { properties: { limit: { default: 1, maximum: 2 } } } });
+    const oversized = { ...request, input: { ...request.input, limit: 3 } };
+    expect((await runs.scope.invokeTool(caller, oversized)).errorCode).toBe("TOOL_INVALID_INPUT");
+    expect(lookups).toBe(0);
   } finally {
     await runs.close();
     settings.dispose();

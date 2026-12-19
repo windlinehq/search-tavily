@@ -22,3 +22,11 @@ test("crawl restricts links to the site and caps the page count", async () => {
   });
   expect(result).toBe("[1] https://a.test\nHello");
 });
+
+test("crawl sends the configured page default when omitted", async () => {
+  const { client, seen } = fakeApi(() => ({
+    results: [{ url: "https://a.test", raw_content: "Hello" }],
+  }));
+  await extra.execute({ url: "https://a.test" }, { ...defaults, defaultCrawlPages: 3 }, client, AbortSignal.timeout(500));
+  expect(seen[0]?.body.limit).toBe(3);
+});

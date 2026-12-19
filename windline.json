@@ -57,6 +57,39 @@
         "type": "integer",
         "minimum": 1000,
         "maximum": 300000
+      },
+      "includeDomains": {
+        "type": "array",
+        "maxItems": 100,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "excludeDomains": {
+        "type": "array",
+        "maxItems": 100,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "crawlEnabled": {
+        "type": "boolean"
+      },
+      "defaultCrawlPages": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+      },
+      "maxCrawlPages": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
       }
     }
   }

@@ -12,6 +12,7 @@ export interface Input extends Record<string, unknown> {
   query?: string;
   urls?: string[];
   url?: string;
+  limit?: number;
   numResults?: number;
   includeDomains?: string[];
   excludeDomains?: string[];
@@ -49,17 +50,17 @@ const definitions: Definition[] = [
       const {
         query,
         numResults = config.numResults,
-        includeDomains,
-        excludeDomains,
         recency,
         maxCharacters = config.maxCharacters,
       } = input;
+      // An explicit filter replaces both defaults so the opposite list cannot override it.
+      const filters = input.includeDomains || input.excludeDomains ? input : config;
       const result = await provider.search(
         {
           query: query!,
           numResults,
-          includeDomains,
-          excludeDomains,
+          includeDomains: filters.includeDomains?.length ? filters.includeDomains : undefined,
+          excludeDomains: filters.excludeDomains?.length ? filters.excludeDomains : undefined,
           recency,
           maxCharacters,
           mode: config.mode,
