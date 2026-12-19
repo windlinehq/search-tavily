@@ -33,7 +33,7 @@ test("Core loads the plugin and routes deferred calls to a local API", async () 
     JSON.stringify({
       name: "test-client",
       entry: "index.js",
-      require: ["tools@1", "settings@1"],
+      require: ["tools@1"],
     }),
   );
   let ctx!: PluginContext;
@@ -50,7 +50,7 @@ test("Core loads the plugin and routes deferred calls to a local API", async () 
     const core = await startCore({ home, log() {} });
     try {
       expect(core.rejected).toEqual([]);
-      expect(ctx.scopes.providers("settings@1")).toContain(name);
+      expect(ctx.scopes.providers("tools@1")).toContain(name);
       const call = (method: string, ...args: unknown[]) => ctx.scopes.call("tools@1", name, method, ...args);
       const specs = (await call("listTools")) as ToolSpec[];
       expect(specs.map((spec) => spec.name)).toEqual(["web_search", "web_fetch", extra.name]);
@@ -72,6 +72,35 @@ test("Core loads the plugin and routes deferred calls to a local API", async () 
         input: { urls: ["https://example.test/a"] },
       });
       expect(requests).toEqual([kernel.searchPath, kernel.fetchPath]);
+
+      const token = core.getRootCliToken();
+      const config = await ctx.config.describe(token, name);
+      const properties = config.schema.properties as Record<string, unknown>;
+      expect(properties).toHaveProperty("crawlEnabled");
+      expect(properties).toHaveProperty("includeDomains");
+      expect(properties).not.toHaveProperty("apiKeyEnv");
+      expect(properties).not.toHaveProperty("apiKeySecret");
+      expect(properties).not.toHaveProperty("baseUrl");
+      expect(config.values).toEqual({
+        includeDomains: ["example.test"],
+        crawlEnabled: true,
+        defaultCrawlPages: 2,
+        maxCrawlPages: 4,
+      });
+
+      const disabled = await ctx.config.patch(token, name, config.revision, { crawlEnabled: false });
+      expect(disabled.restartPending).toEqual([]);
+      const disabledTools = (await call("listTools")) as ToolSpec[];
+      expect(disabledTools.map((spec) => spec.name)).toEqual(["web_search", "web_fetch"]);
+      const enabled = await ctx.config.patch(token, name, disabled.revision, {
+        crawlEnabled: true,
+        defaultCrawlPages: 3,
+        maxCrawlPages: 4,
+      });
+      expect(enabled.restartPending).toEqual([]);
+      expect(await call("getTool", extra.name)).toMatchObject({
+        inputSchema: { properties: { limit: { default: 3, maximum: 4 } } },
+      });
     } finally {
       await core.stop();
       expect(core.unloadErrors).toEqual([]);

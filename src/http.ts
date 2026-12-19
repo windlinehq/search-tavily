@@ -16,7 +16,7 @@ export function makeHttp(
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Http {
   async function send(method: string, path: string, body: unknown, signal: AbortSignal) {
-    if (!key) throw new ProviderError(`Add a ${provider.label} API key in Settings.`);
+    if (!key) throw new ProviderError(`Configure the ${provider.label} API key in Windline.`);
     let res: Response;
     try {
       res = await request(baseUrl + path, {

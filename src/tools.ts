@@ -4,7 +4,7 @@ import type { ToolResult, ToolSpec } from "@windline/sdk";
 import { provider } from "./provider";
 import { formatHits } from "./format";
 import { extra } from "./extra";
-import type { Config } from "./settings";
+import type { Config } from "./config";
 import type { Http, Recency } from "./types";
 
 // Each definition requires its own fields in the schema checked before dispatch.

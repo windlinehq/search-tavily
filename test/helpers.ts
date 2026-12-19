@@ -1,6 +1,6 @@
 import { makeHttp, ProviderError } from "../src/http";
 import { catalog } from "../src/tools";
-import { defaults, type Config } from "../src/settings";
+import { defaults, type Config } from "../src/config";
 import type { Http } from "../src/types";
 
 interface Seen {

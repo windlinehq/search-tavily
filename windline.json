@@ -2,66 +2,100 @@
   "name": "windline-search-tavily",
   "shortname": "search-tavily",
   "entry": "src/index.ts",
-  "provides": [
-    "tools@1",
-    "settings@1"
-  ],
+  "provides": ["tools@1"],
   "want": [
     "secret@1"
   ],
   "permissions": [
+    "config.plugins.windline-search-tavily.read",
+    "config.plugins.windline-search-tavily.write",
+    "config.plugins.windline-search-tavily.action.set-api-key",
+    "config.plugins.windline-search-tavily.action.clear-api-key",
     "secret.plugin.windline-search-tavily.read",
+    "secret.plugin.windline-search-tavily.list",
     "secret.plugin.windline-search-tavily.write",
-    "secret.plugin.windline-search-tavily.delete",
-    "settings.providers.windline-search-tavily.read",
-    "settings.providers.windline-search-tavily.write"
+    "secret.plugin.windline-search-tavily.delete"
   ],
   "config": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Tavily Search",
+    "description": "Search, fetch and crawl web pages through Tavily.",
     "type": "object",
     "additionalProperties": false,
     "properties": {
       "baseUrl": {
         "type": "string",
+        "title": "API base URL",
+        "description": "Trusted endpoint that receives Tavily requests and the API key. Changes require restart.",
+        "default": "https://api.tavily.com",
         "pattern": "^https?://[^\\s]+$"
       },
       "apiKeyEnv": {
         "type": "string",
+        "title": "API key environment variable",
+        "description": "Environment variable used when no saved key or apiKeySecret is configured.",
+        "default": "TAVILY_API_KEY",
         "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
       },
       "apiKeySecret": {
         "type": "string",
-        "minLength": 1
+        "title": "API key secret reference",
+        "description": "Optional secret@1 reference, such as secret:<id>:<provider>. Changes require restart.",
+        "pattern": "^secret:[^:]+(:[^:]+)?$"
       },
       "mode": {
         "type": "string",
+        "title": "Search mode",
+        "description": "Default Tavily search depth.",
+        "default": "basic",
         "enum": [
           "basic",
           "advanced",
           "fast",
           "ultra-fast"
-        ]
+        ],
+        "x-windline": { "editable": true, "live": true, "group": "search", "control": "select" }
       },
       "numResults": {
         "type": "integer",
+        "title": "Default search results",
+        "description": "Result count used when web_search omits numResults.",
+        "default": 8,
         "minimum": 1,
-        "maximum": 20
+        "maximum": 20,
+        "x-windline": { "editable": true, "live": true, "group": "search", "unit": "results" }
       },
       "maxCharacters": {
         "type": "integer",
+        "title": "Characters per excerpt",
+        "description": "Default excerpt length. Fetch and crawl pages default to four times this value, up to 50,000 characters.",
+        "default": 2000,
         "minimum": 100,
-        "maximum": 50000
+        "maximum": 50000,
+        "x-windline": { "editable": true, "live": true, "group": "limits", "unit": "characters" }
       },
       "timeoutMs": {
         "type": "integer",
+        "title": "Search and fetch timeout",
+        "description": "Maximum duration for search and fetch calls.",
+        "default": 30000,
         "minimum": 1000,
-        "maximum": 300000
+        "maximum": 300000,
+        "x-windline": { "editable": true, "live": true, "group": "limits", "control": "duration", "unit": "ms" }
       },
       "extendedTimeoutMs": {
         "type": "integer",
+        "title": "Crawl timeout",
+        "description": "Maximum duration for web_crawl calls.",
+        "default": 120000,
         "minimum": 1000,
-        "maximum": 300000
+        "maximum": 300000,
+        "x-windline": { "editable": true, "live": true, "group": "limits", "control": "duration", "unit": "ms" }
       },
       "includeDomains": {
+        "title": "Domains to include",
+        "description": "Default hostnames for web_search. An explicit domain filter replaces both lists.",
+        "default": [],
         "type": "array",
         "maxItems": 100,
         "uniqueItems": true,
@@ -69,9 +103,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255
-        }
+        },
+        "x-windline": { "editable": true, "live": true, "group": "search", "control": "json" }
       },
       "excludeDomains": {
+        "title": "Domains to exclude",
+        "description": "Default hostnames for web_search. An explicit domain filter replaces both lists.",
+        "default": [],
         "type": "array",
         "maxItems": 100,
         "uniqueItems": true,
@@ -79,20 +117,33 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255
-        }
+        },
+        "x-windline": { "editable": true, "live": true, "group": "search", "control": "json" }
       },
       "crawlEnabled": {
-        "type": "boolean"
+        "type": "boolean",
+        "title": "Enable web crawling",
+        "description": "Turn off to hide web_crawl and reject new calls. Active requests continue.",
+        "default": true,
+        "x-windline": { "editable": true, "live": true, "group": "crawling" }
       },
       "defaultCrawlPages": {
         "type": "integer",
+        "title": "Default crawl pages",
+        "description": "Page count used when web_crawl omits limit, capped by Maximum crawl pages.",
+        "default": 5,
         "minimum": 1,
-        "maximum": 10
+        "maximum": 10,
+        "x-windline": { "editable": true, "live": true, "group": "crawling", "unit": "pages" }
       },
       "maxCrawlPages": {
         "type": "integer",
+        "title": "Maximum crawl pages",
+        "description": "Reject web_crawl calls that request more pages.",
+        "default": 10,
         "minimum": 1,
-        "maximum": 10
+        "maximum": 10,
+        "x-windline": { "editable": true, "live": true, "group": "crawling", "unit": "pages" }
       }
     }
   }
