@@ -1,5 +1,4 @@
 import { ProviderError } from "./http";
-import Ajv2020 from "ajv/dist/2020.js";
 import type { ToolResult, ToolSpec } from "@windline/sdk";
 import { provider } from "./provider";
 import { formatHits } from "./format";
@@ -89,9 +88,125 @@ const definitions: Definition[] = [
   extra,
 ];
 
-const ajv = new Ajv2020({ ownProperties: true });
+type SchemaNode = {
+  type?: string;
+  pattern?: string;
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
+  enum?: readonly unknown[];
+  minItems?: number;
+  maxItems?: number;
+  items?: SchemaNode;
+};
+
+type ValueCheck = (value: unknown) => boolean;
+
+function codePointCount(s: string, limit: number): number {
+  let count = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+    }
+    if (++count > limit) return count;
+  }
+  return count;
+}
+
+function compileValue(node: SchemaNode): ValueCheck {
+  if (node.type === "string") {
+    const allowed = node.enum ? new Set(node.enum) : undefined;
+    const regex = node.pattern !== undefined ? new RegExp(node.pattern, "u") : undefined;
+    const minLen = node.minLength;
+    const maxLen = node.maxLength;
+    return (value) => {
+      if (typeof value !== "string") return false;
+      if (allowed && !allowed.has(value)) return false;
+      if (maxLen !== undefined && value.length > maxLen && (value.length > maxLen * 2 || codePointCount(value, maxLen) > maxLen))
+        return false;
+      if (minLen !== undefined && (value.length < minLen || (value.length < minLen * 2 && codePointCount(value, minLen) < minLen)))
+        return false;
+      if (regex && !regex.test(value)) return false;
+      return true;
+    };
+  }
+  if (node.type === "integer") {
+    const min = node.minimum;
+    const max = node.maximum;
+    return (value) =>
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      (min === undefined || value >= min) &&
+      (max === undefined || value <= max);
+  }
+  if (node.type === "boolean") {
+    return (value) => typeof value === "boolean";
+  }
+  if (node.type === "array") {
+    const minItems = node.minItems;
+    const maxItems = node.maxItems;
+    const checkItem = node.items ? compileValue(node.items) : undefined;
+    return (value) => {
+      if (!Array.isArray(value)) return false;
+      if (minItems !== undefined && value.length < minItems) return false;
+      if (maxItems !== undefined && value.length > maxItems) return false;
+      if (checkItem) {
+        for (let i = 0; i < value.length; i++) {
+          if (!checkItem(value[i])) return false;
+        }
+      }
+      return true;
+    };
+  }
+  throw new Error(`Unsupported schema type: ${String(node.type)}`);
+}
+
+function compileObject(
+  properties: Record<string, unknown>,
+  required: readonly string[],
+): (data: unknown) => data is Input {
+  const checks = new Map<string, ValueCheck>();
+  for (const [key, schema] of Object.entries(properties)) {
+    checks.set(key, compileValue(schema as SchemaNode));
+  }
+  return (data: unknown): data is Input => {
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return false;
+    const obj = data as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      const check = checks.get(key);
+      if (!check) return false;
+      const value = obj[key];
+      if (value !== undefined && !check(value)) return false;
+    }
+    for (let i = 0; i < required.length; i++) {
+      const req = required[i]!;
+      if (
+        !Object.hasOwn(obj, req) ||
+        obj[req] === undefined ||
+        (!Object.prototype.propertyIsEnumerable.call(obj, req) && !checks.get(req)!(obj[req]))
+      )
+        return false;
+    }
+    return true;
+  };
+}
+
 export const catalog = new Map(
   definitions.map((def) => {
+    const properties = {
+      ...def.properties,
+      maxCharacters: {
+        type: "integer",
+        minimum: 100,
+        maximum: 50000,
+        description: "Character limit per result.",
+      },
+    };
     const spec: ToolSpec = {
       name: def.name,
       provider: "windline-search-" + provider.id,
@@ -103,18 +218,10 @@ export const catalog = new Map(
         type: "object",
         additionalProperties: false,
         required: def.required,
-        properties: {
-          ...def.properties,
-          maxCharacters: {
-            type: "integer",
-            minimum: 100,
-            maximum: 50000,
-            description: "Character limit per result.",
-          },
-        },
+        properties,
       },
     };
-    return [spec.name, { spec, validate: ajv.compile<Input>(spec.inputSchema), execute: def.execute }] as const;
+    return [spec.name, { spec, validate: compileObject(properties, def.required), execute: def.execute }] as const;
   }),
 );
 
@@ -129,7 +236,7 @@ export function failure(
 export function validUrl(value: string) {
   try {
     const url = new URL(value);
-    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password;
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password;
   } catch {
     return false;
   }

@@ -48,21 +48,35 @@ const managedSecretName = "tavily-api-key";
 const managedSecretScope = (context: PluginContext) => ({ kind: "plugin" as const, plugin: context.name });
 
 type ManagedSecret = { provider: string; metadata: SecretMetadata };
+type ParsedSecretRef = { id: string; provider?: string };
+
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+const ENV_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+const SECRET_REF_RE = /^secret:([^:]+)(?::([^:]+))?$/;
+const TRAILING_SLASH = /\/+$/;
+const textEncoder = new TextEncoder();
+
+const configCache = new WeakMap<ConfigRecord, RuntimeConfig>();
+const secretRefCache = new WeakMap<RuntimeConfig, ParsedSecretRef | null>();
 
 let activeContext: PluginContext | undefined;
 
+function parseSecretRef(reference: string): ParsedSecretRef | null {
+  const match = SECRET_REF_RE.exec(reference);
+  return match ? { id: match[1]!, ...(match[2] ? { provider: match[2] } : {}) } : null;
+}
+
 function validDomains(value: unknown): value is string[] {
   if (!Array.isArray(value) || value.length > 100) return false;
-  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
   return value.every((host) => typeof host === "string" && host.length <= 255 &&
-    host.split(".").every((part) => label.test(part))) &&
+    host.split(".").every((part) => DOMAIN_LABEL.test(part))) &&
     new Set(value.map((host) => host.toLowerCase())).size === value.length;
 }
 
 function validBaseUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password && !url.search && !url.hash;
   } catch {
     return false;
   }
@@ -73,11 +87,11 @@ export function validateConfig(values: ConfigRecord): void {
     throw new Error("Expected an HTTP(S) API base URL without credentials, query, or fragment.");
   }
   if (values.apiKeyEnv !== undefined &&
-      (typeof values.apiKeyEnv !== "string" || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(values.apiKeyEnv))) {
+      (typeof values.apiKeyEnv !== "string" || !ENV_NAME_RE.test(values.apiKeyEnv))) {
     throw new Error("Use a valid environment variable name for the API key.");
   }
   if (values.apiKeySecret !== undefined &&
-      (typeof values.apiKeySecret !== "string" || !/^secret:[^:]+(?::[^:]+)?$/.test(values.apiKeySecret))) {
+      (typeof values.apiKeySecret !== "string" || !SECRET_REF_RE.test(values.apiKeySecret))) {
     throw new Error("Use a secret reference in the form secret:<id> or secret:<id>:<provider>.");
   }
   if (values.mode !== undefined && (typeof values.mode !== "string" || !provider.modes.includes(values.mode))) {
@@ -102,13 +116,16 @@ function domainValue(values: ConfigRecord, key: "includeDomains" | "excludeDomai
 }
 
 export function effectiveConfig(values: ConfigRecord): RuntimeConfig {
+  const cached = configCache.get(values);
+  if (cached) return cached;
   const maxCrawlPages = numberValue(values, "maxCrawlPages", defaults.maxCrawlPages);
   const defaultCrawlPages = Math.min(numberValue(values, "defaultCrawlPages", defaults.defaultCrawlPages), maxCrawlPages);
   const mode = typeof values.mode === "string" && provider.modes.includes(values.mode) ? values.mode : defaults.mode;
   const configuredBaseUrl = typeof values.baseUrl === "string" && validBaseUrl(values.baseUrl)
     ? values.baseUrl
     : defaultBaseUrl;
-  return {
+  const apiKeySecret = typeof values.apiKeySecret === "string" ? values.apiKeySecret : undefined;
+  const resolved: RuntimeConfig = {
     mode,
     includeDomains: domainValue(values, "includeDomains"),
     excludeDomains: domainValue(values, "excludeDomains"),
@@ -119,10 +136,13 @@ export function effectiveConfig(values: ConfigRecord): RuntimeConfig {
     maxCharacters: numberValue(values, "maxCharacters", defaults.maxCharacters),
     timeoutMs: numberValue(values, "timeoutMs", defaults.timeoutMs),
     extendedTimeoutMs: numberValue(values, "extendedTimeoutMs", defaults.extendedTimeoutMs),
-    baseUrl: configuredBaseUrl.replace(/\/+$/, ""),
+    baseUrl: configuredBaseUrl.replace(TRAILING_SLASH, ""),
     apiKeyEnv: typeof values.apiKeyEnv === "string" ? values.apiKeyEnv : defaultApiKeyEnv,
-    ...(typeof values.apiKeySecret === "string" && { apiKeySecret: values.apiKeySecret }),
+    ...(apiKeySecret !== undefined && { apiKeySecret }),
   };
+  configCache.set(values, resolved);
+  secretRefCache.set(resolved, apiKeySecret !== undefined ? parseSecretRef(apiKeySecret) : null);
+  return resolved;
 }
 
 function hasSecretPermission(context: PluginContext, operation: "read" | "list" | "write" | "delete"): boolean {
@@ -142,13 +162,22 @@ async function secretCall<T>(context: PluginContext, providerName: string, metho
 
 async function findManagedSecrets(context: PluginContext): Promise<ManagedSecret[]> {
   if (!hasSecretPermission(context, "list")) return [];
+  const providers = secretProviders(context);
+  if (providers.length === 0) return [];
+  const scope = managedSecretScope(context);
+  const results = await Promise.all(
+    providers.map(async (providerName) => {
+      const metadata = await secretCall<SecretMetadata | null>(context, providerName, "getMetadata", {
+        name: managedSecretName,
+        scope,
+      });
+      return metadata ? { provider: providerName, metadata } : null;
+    }),
+  );
   const found: ManagedSecret[] = [];
-  for (const providerName of secretProviders(context)) {
-    const metadata = await secretCall<SecretMetadata | null>(context, providerName, "getMetadata", {
-      name: managedSecretName,
-      scope: managedSecretScope(context),
-    });
-    if (metadata) found.push({ provider: providerName, metadata });
+  for (let i = 0; i < results.length; i++) {
+    const entry = results[i];
+    if (entry) found.push(entry);
   }
   return found;
 }
@@ -156,25 +185,41 @@ async function findManagedSecrets(context: PluginContext): Promise<ManagedSecret
 async function writableProviders(context: PluginContext): Promise<string[]> {
   if (!hasSecretPermission(context, "list") || !hasSecretPermission(context, "read") ||
       !hasSecretPermission(context, "write")) return [];
+  const providers = secretProviders(context);
+  if (providers.length === 0) return [];
+  const checks = await Promise.all(
+    providers.map(async (providerName) => {
+      try {
+        const info = await secretCall<{ readOnly?: boolean }>(context, providerName, "describe", undefined);
+        return info?.readOnly !== true ? providerName : null;
+      } catch {
+        // Providers without a writable description are not safe targets for an action.
+        return null;
+      }
+    }),
+  );
   const writable: string[] = [];
-  for (const providerName of secretProviders(context)) {
-    try {
-      const info = await secretCall<{ readOnly?: boolean }>(context, providerName, "describe", undefined);
-      if (info?.readOnly !== true) writable.push(providerName);
-    } catch {
-      // Providers without a writable description are not safe targets for an action.
-    }
+  for (let i = 0; i < checks.length; i++) {
+    const name = checks[i];
+    if (name) writable.push(name);
   }
   return writable;
 }
 
-async function targetForWrite(context: PluginContext): Promise<string> {
-  const existing = await findManagedSecrets(context);
-  if (existing.length > 1) throw new Error("Multiple saved Tavily API keys need cleanup before replacing one.");
-  const choices = await writableProviders(context);
-  if (existing.length === 1) {
-    if (!choices.includes(existing[0]!.provider)) throw new Error("The saved credential provider is not writable.");
-    return existing[0]!.provider;
+async function targetForWrite(context: PluginContext, existing?: ManagedSecret[]): Promise<string> {
+  let entries: ManagedSecret[];
+  let choices: string[];
+  if (existing !== undefined) {
+    entries = existing;
+    if (entries.length > 1) throw new Error("Multiple saved Tavily API keys need cleanup before replacing one.");
+    choices = await writableProviders(context);
+  } else {
+    [entries, choices] = await Promise.all([findManagedSecrets(context), writableProviders(context)]);
+    if (entries.length > 1) throw new Error("Multiple saved Tavily API keys need cleanup before replacing one.");
+  }
+  if (entries.length === 1) {
+    if (!choices.includes(entries[0]!.provider)) throw new Error("The saved credential provider is not writable.");
+    return entries[0]!.provider;
   }
   if (choices.includes("windline-localsecret")) return "windline-localsecret";
   if (choices.length === 1) return choices[0]!;
@@ -237,7 +282,7 @@ async function describeConfig(): Promise<ConfigDetails> {
   const actions: ConfigAction[] = [];
   if (entries.length <= 1) {
     try {
-      await targetForWrite(context);
+      await targetForWrite(context, entries);
       actions.push(setKeyAction);
     } catch {
       // No unambiguous permitted storage target is available.
@@ -274,7 +319,7 @@ async function runConfigAction(id: string, input: ConfigRecord): Promise<void> {
       throw new Error("Enter a nonempty API key on one line.");
     }
     const normalized = value.trim();
-    if (new TextEncoder().encode(normalized).byteLength > SECRET_MAX_VALUE_BYTES) {
+    if (textEncoder.encode(normalized).byteLength > SECRET_MAX_VALUE_BYTES) {
       throw new Error("The API key exceeds the secret provider's size limit.");
     }
     const providerName = await targetForWrite(context);
@@ -299,16 +344,20 @@ async function runConfigAction(id: string, input: ConfigRecord): Promise<void> {
   throw new Error("Unknown configuration action.");
 }
 
-async function configuredSecret(context: PluginContext, reference: string): Promise<string> {
-  const match = /^secret:([^:]+)(?::([^:]+))?$/.exec(reference);
-  if (!match) throw new Error("Invalid configured secret reference.");
+async function configuredSecret(
+  context: PluginContext,
+  reference: string,
+  parsedRef?: ParsedSecretRef | null,
+): Promise<string> {
+  const ref = parsedRef !== undefined ? parsedRef : parseSecretRef(reference);
+  if (!ref) throw new Error("Invalid configured secret reference.");
   const names = secretProviders(context);
   if (!hasSecretPermission(context, "read")) throw new Error("Could not read the configured API key.");
-  if (!match[2] && names.length !== 1) throw new Error("Select a secret provider for the configured API key.");
-  const providerName = match[2] ?? names[0]!;
+  if (!ref.provider && names.length !== 1) throw new Error("Select a secret provider for the configured API key.");
+  const providerName = ref.provider ?? names[0]!;
   if (!names.includes(providerName)) throw new Error("The configured secret provider is unavailable.");
   try {
-    const result = await secretCall<{ value?: unknown }>(context, providerName, "get", { id: match[1] });
+    const result = await secretCall<{ value?: unknown }>(context, providerName, "get", { id: ref.id });
     if (typeof result.value === "string" && result.value.trim()) return result.value.trim();
   } catch {
     // Secret providers can include sensitive context in their error messages.
@@ -316,30 +365,34 @@ async function configuredSecret(context: PluginContext, reference: string): Prom
   throw new Error("Could not read the configured API key.");
 }
 
-export async function apiKey(context: PluginContext, values: ConfigRecord): Promise<string> {
-  if (hasSecretPermission(context, "list")) {
-    let entries: ManagedSecret[];
-    try {
-      entries = await findManagedSecrets(context);
-    } catch {
-      throw new Error("Could not check the saved API key.");
-    }
-    if (entries.length > 1) throw new Error("Multiple saved Tavily API keys need cleanup.");
-    if (entries.length === 1) {
-      if (!hasSecretPermission(context, "read")) throw new Error("Could not read the saved API key.");
-      try {
-        const result = await secretCall<{ value?: unknown }>(context, entries[0]!.provider, "get", {
-          id: entries[0]!.metadata.id,
-        });
-        if (typeof result.value === "string" && result.value.trim()) return result.value.trim();
-      } catch {
-        // Do not expose a provider's error text or fall through to a different key source.
-      }
-      throw new Error("Could not read the saved API key.");
-    }
+export async function apiKey(
+  context: PluginContext,
+  values: ConfigRecord,
+  resolvedConfig?: RuntimeConfig,
+): Promise<string> {
+  let entries: ManagedSecret[];
+  try {
+    entries = await findManagedSecrets(context);
+  } catch {
+    throw new Error("Could not check the saved API key.");
   }
-  const config = effectiveConfig(values);
-  if (config.apiKeySecret) return configuredSecret(context, config.apiKeySecret);
+  if (entries.length > 1) throw new Error("Multiple saved Tavily API keys need cleanup.");
+  if (entries.length === 1) {
+    if (!hasSecretPermission(context, "read")) throw new Error("Could not read the saved API key.");
+    try {
+      const result = await secretCall<{ value?: unknown }>(context, entries[0]!.provider, "get", {
+        id: entries[0]!.metadata.id,
+      });
+      if (typeof result.value === "string" && result.value.trim()) return result.value.trim();
+    } catch {
+      // Do not expose a provider's error text or fall through to a different key source.
+    }
+    throw new Error("Could not read the saved API key.");
+  }
+  const config = resolvedConfig ?? effectiveConfig(values);
+  if (config.apiKeySecret) {
+    return configuredSecret(context, config.apiKeySecret, secretRefCache.get(config));
+  }
   const key = process.env[config.apiKeyEnv]?.trim();
   if (key) return key;
   throw new Error("No API key is configured.");

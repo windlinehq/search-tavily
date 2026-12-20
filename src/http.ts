@@ -15,6 +15,9 @@ export function makeHttp(
   key?: string,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Http {
+  const baseHeaders: Record<string, string> = key ? provider.headers(key, "") : {};
+  const jsonHeaders: Record<string, string> = { "content-type": "application/json", ...baseHeaders };
+
   async function send(method: string, path: string, body: unknown, signal: AbortSignal) {
     if (!key) throw new ProviderError(`Configure the ${provider.label} API key in Windline.`);
     let res: Response;
@@ -23,7 +26,7 @@ export function makeHttp(
         method,
         signal,
         redirect: "error",
-        headers: { "content-type": "application/json", ...provider.headers(key, path) },
+        headers: body === undefined ? baseHeaders : jsonHeaders,
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
