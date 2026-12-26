@@ -29,6 +29,8 @@ function terminal(answers: string[], writes: string[], confirm?: () => boolean |
       return answer;
     },
     async password(message, options) {
+      if (message.startsWith("Windline secret reference"))
+        expect(options?.validate?.("secret:fixture-key:mistyped-provider")).toContain("provider");
       const answer = answers.shift();
       if (answer === undefined || options?.validate?.(answer)) throw new Error(`Unexpected input for ${message}.`);
       return answer;
@@ -104,6 +106,12 @@ test("setup accepts a secret reference without displaying it and rejects a stale
   const config = await install(tmp.path);
   const original = `[${name}]\nnumResults = 6\n`;
   await writeFile(config, original);
+  const vault = join(tmp.path, "plugins", "test-vault");
+  await mkdir(vault);
+  await writeFile(join(vault, "windline.json"), JSON.stringify({
+    name: "test-vault", entry: "index.js", provides: ["secret@1"],
+  }));
+  await writeFile(join(vault, "index.js"), 'export default { init() {}, scopes: { "secret@1": {} } };');
   const core = await startCore({ home: tmp.path, cliInvocation: true, log() {} });
   try {
     const output: string[] = [];
