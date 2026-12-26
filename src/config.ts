@@ -45,6 +45,7 @@ export const defaults: Config = {
 const defaultBaseUrl = provider.baseUrl;
 const defaultApiKeyEnv = provider.keyEnv;
 const managedSecretName = "tavily-api-key";
+export const localSecretProvider = "windline-localsecret";
 const managedSecretScope = (context: PluginContext) => ({ kind: "plugin" as const, plugin: context.name });
 
 type ManagedSecret = { provider: string; metadata: SecretMetadata };
@@ -221,7 +222,7 @@ async function targetForWrite(context: PluginContext, existing?: ManagedSecret[]
     if (!choices.includes(entries[0]!.provider)) throw new Error("The saved credential provider is not writable.");
     return entries[0]!.provider;
   }
-  if (choices.includes("windline-localsecret")) return "windline-localsecret";
+  if (choices.includes(localSecretProvider)) return localSecretProvider;
   if (choices.length === 1) return choices[0]!;
   throw new Error("Configure one writable secret provider before saving a Tavily API key.");
 }
@@ -260,6 +261,8 @@ const clearKeyAction: ConfigAction = {
 async function describeConfig(): Promise<ConfigDetails> {
   const context = activeContext;
   if (!context) return {};
+  // Setup is local-only, and the managed key can take priority from any provider.
+  if (context.cliInvocation && secretProviders(context).some(name => name !== localSecretProvider)) return {};
   if (!hasSecretPermission(context, "list")) {
     return {
       displays: [{

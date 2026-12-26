@@ -1,3 +1,4 @@
+import { run } from "./cli";
 import type { PluginDefinition, ToolsScopeProvider } from "@windline/sdk";
 import { configExtension, startConfig } from "./config";
 import { tools } from "./runs";
@@ -22,6 +23,7 @@ function bind<T extends object>(
 }
 
 export default {
+  run,
   config: configExtension,
   scopes: {
     "tools@1": bind<ToolsScopeProvider>(

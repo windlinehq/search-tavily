@@ -35,13 +35,15 @@
         "title": "API key environment variable",
         "description": "Environment variable used when no saved key or apiKeySecret is configured.",
         "default": "TAVILY_API_KEY",
-        "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+        "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$",
+        "x-windline": { "setup": true }
       },
       "apiKeySecret": {
         "type": "string",
         "title": "API key secret reference",
         "description": "Optional secret@1 reference, such as secret:<id>:<provider>. Changes require restart.",
-        "pattern": "^secret:[^:]+(:[^:]+)?$"
+        "pattern": "^secret:[^:]+(:[^:]+)?$",
+        "x-windline": { "setup": true }
       },
       "mode": {
         "type": "string",

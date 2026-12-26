@@ -15,6 +15,14 @@ Set `TAVILY_API_KEY` in the Core service environment, configure `apiKeySecret` i
 
 `apiKeySecret` accepts `secret:<id>` or `secret:<id>:<provider>`. Use the provider suffix when more than one `secret@1` provider is active. The plugin needs read access to the referenced secret.
 
+## Interactive setup
+
+Run `windline plugin search-tavily setup` in a terminal. Choose a credential source, set the default search mode and result count, then review and confirm the changes. Use `windline plugin search-tavily setup --help` for help.
+
+Set `TAVILY_API_KEY` in the Windline service environment and restart the service, or choose an existing `secret@1` reference. Only the variable name or the reference is stored in `config.toml`. Updating file-only settings from setup requires a Core version with CLI setup support. On older Core, use the operator settings below.
+
+When Windline Local Secrets is the sole active secret provider and is writable, setup can also save or replace the key through the masked **Set API key** action. Use the config UI for other secret provider configurations. To switch a saved key to an environment variable or secret reference, clear the saved key in the config UI. Restart Windline after changing the fallback configuration. Storage protection depends on the active Local Secrets backend. The default is plaintext SQLite. Run `windline plugin localsecret status` to check.
+
 ## Permissions
 
 Manifest permissions are requests and must be granted by the Core operator. The plugin uses these nodes to manage a credential in its own secret namespace:
