@@ -6,7 +6,7 @@ import type {
   ToolSpec,
   ToolsScopeProvider,
 } from "@windline/sdk";
-import { catalog, failure, validUrl, type Input } from "./tools";
+import { catalog, failure, validUrl } from "./tools";
 import { extra } from "./extra";
 import { makeHttp, ProviderError } from "./http";
 import { apiKey, effectiveConfig, type RuntimeConfig } from "./config";
@@ -26,30 +26,8 @@ function snapshotInput(raw: unknown): Record<string, unknown> | null {
   return copy;
 }
 
-function cloneInput(input: Input): Input {
-  const copy: Record<string, unknown> = {};
-  const keys = Object.keys(input);
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i]!;
-    const val = input[key];
-    copy[key] = Array.isArray(val) ? val.slice() : val;
-  }
-  return copy as Input;
-}
-
-function cloneResult(result: ToolResult): ToolResult {
-  return {
-    ...result,
-    content: result.content.map((item) => ({ ...item })),
-  };
-}
-
 function cloneRecord(record: ToolRunRecord): ToolRunRecord {
-  return {
-    ...record,
-    input: cloneInput(record.input as Input),
-    ...(record.result !== undefined && { result: cloneResult(record.result) }),
-  };
+  return cloneValue(record);
 }
 
 function cloneValue<T>(value: T): T {
@@ -121,7 +99,7 @@ export function tools(context: PluginContext) {
         idempotencyKey: request.idempotencyKey,
         status: "aborted",
         errorCode: result.errorCode,
-        result: cloneResult(result),
+        result: cloneValue(result),
         startedAt: now,
         updatedAt: now,
         finishedAt: now,
@@ -179,7 +157,7 @@ export function tools(context: PluginContext) {
       signal.removeEventListener("abort", abort);
       record.status = result.cancelled ? "aborted" : result.isError ? "failed" : "completed";
       record.errorCode = result.errorCode;
-      record.result = cloneResult(result);
+      record.result = cloneValue(result);
       record.updatedAt = record.finishedAt = new Date().toISOString();
       return result;
     } finally {
