@@ -5,7 +5,6 @@ import type { Http } from "../src/types";
 
 interface Seen {
   path: string;
-  method: string;
   body: Record<string, unknown>;
   headers: Headers;
 }
@@ -16,7 +15,6 @@ export function fakeApi(reply: (path: string) => unknown, key = "k-123") {
     const path = new URL(input).pathname;
     seen.push({
       path,
-      method: init.method!,
       headers: new Headers(init.headers),
       body: init.body ? JSON.parse(String(init.body)) : {},
     });
